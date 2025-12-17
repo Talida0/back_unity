@@ -15,4 +15,10 @@ router.get('/me', protect, userController.getMe);
 // PUT /api/users/me (Mise à jour du profil)
 router.put('/me', protect, userController.updateProfile);
 
+// GET /api/users/search (Rechercher des utilisateurs)
+router.get('/search', userController.searchUsers);
+
+// GET /api/users/:id (Récupérer un utilisateur par ID)
+router.get('/:id', userController.getUserById);
+
 module.exports = router;

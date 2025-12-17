@@ -1,34 +1,51 @@
 // backend/controllers/postController.js
-const { pool } = require('../config/db'); // Utiliser la configuration DB centralisée
+const { pool } = require('../config/db');
+const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
 
-// 1. Publier un nouveau post
-exports.createPost = async (req, res) => {
-    // req.user.id vient du token JWT (Middleware 'protect')
-    const userId = req.user.id; 
-    const { content, imageUrl } = req.body; // imageUrl est optionnel
-
-    if (!content) {
-        return res.status(400).json({ message: "Le contenu de la publication est requis." });
+// === Multer pour gérer les uploads ===
+const storage = multer.diskStorage({
+    destination: (req, file, cb) => {
+        const dir = 'uploads';
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir);
+        cb(null, dir);
+    },
+    filename: (req, file, cb) => {
+        cb(null, Date.now() + path.extname(file.originalname));
     }
+});
 
-    try {
-        const result = await pool.query(
-            'INSERT INTO posts (user_id, content, image_url) VALUES ($1, $2, $3) RETURNING *',
-            [userId, content, imageUrl || null]
-        );
-        res.status(201).json({ 
-            message: "Publication créée avec succès.", 
-            post: result.rows[0] 
-        });
-    } catch (error) {
-        console.error(error);
-        res.status(500).json({ message: "Erreur serveur lors de la publication." });
+const upload = multer({ storage });
+
+// === Middleware pour créer un post (texte + image) ===
+exports.createPost = [
+    upload.single('image'), // 'image' = nom du champ FormData côté frontend
+    async (req, res) => {
+        try {
+            const userId = req.user.id;
+            const content = req.body.content || null;
+            const image_url = req.file ? `/uploads/${req.file.filename}` : null;
+
+            if (!content && !image_url) {
+                return res.status(400).json({ message: "Le post est vide." });
+            }
+
+            const result = await pool.query(
+                'INSERT INTO posts (user_id, content, image_url) VALUES ($1, $2, $3) RETURNING *',
+                [userId, content, image_url]
+            );
+
+            res.status(201).json({ post: result.rows[0] });
+        } catch (err) {
+            console.error(err);
+            res.status(500).json({ message: "Erreur serveur" });
+        }
     }
-};
+];
 
-// 2. Récupérer le fil d'actualité (Timeline)
+// === Récupérer le fil d'actualité ===
 exports.getTimeline = async (req, res) => {
-    // Dans un vrai réseau, on filtrerait par amis. Ici, on prend les 20 derniers posts avec le nom de l'auteur.
     try {
         const result = await pool.query(
             `SELECT 
@@ -40,8 +57,8 @@ exports.getTimeline = async (req, res) => {
             LIMIT 20`
         );
         res.status(200).json(result.rows);
-    } catch (error) {
-        console.error(error);
+    } catch (err) {
+        console.error(err);
         res.status(500).json({ message: "Erreur serveur lors de la récupération du fil." });
     }
 };

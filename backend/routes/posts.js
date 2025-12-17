@@ -3,13 +3,29 @@ const express = require('express');
 const router = express.Router();
 const postController = require('../controllers/postController');
 const { protect } = require('../middleware/auth'); 
+const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
 
-// 1. Récupérer le fil d'actualité (Timeline) - Ne nécessite pas toujours le token, mais c'est mieux si on veut personnaliser le fil
-// GET /api/posts/timeline 
-router.get('/timeline', postController.getTimeline); 
+// === Multer pour les uploads ===
+const storage = multer.diskStorage({
+    destination: (req, file, cb) => {
+        const dir = 'uploads';
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir);
+        cb(null, dir);
+    },
+    filename: (req, file, cb) => {
+        cb(null, Date.now() + path.extname(file.originalname));
+    }
+});
+const upload = multer({ storage });
 
-// 2. Créer une nouvelle publication - REQUIERT LE TOKEN (protection)
-// POST /api/posts
-router.post('/', protect, postController.createPost); 
+// === Routes ===
+
+// Récupérer le fil d'actualité
+router.get('/timeline', postController.getTimeline);
+
+// Créer un post (texte + image)
+router.post('/', protect, upload.single('image'), postController.createPost);
 
 module.exports = router;

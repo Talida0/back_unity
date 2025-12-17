@@ -3,7 +3,7 @@ const express = require('express');
 const cors = require('cors');
 const bodyParser = require('body-parser');
 const path = require('path');
-const { pool } = require('./config/db');
+const { pool } = require('./config/db'); // Assure-toi que ce fichier existe
 
 // Routes
 const authRoutes = require('./routes/auth');
@@ -13,39 +13,73 @@ const messageRoutes = require('./routes/message');
 const friendsRoutes = require('./routes/ami');
 const contentRoutes = require('./routes/content');
 
-
 const app = express();
 const port = 3000;
 
-// Error handling pour les uncaught exceptions
+// =======================
+// Gestion des exceptions
+// =======================
 process.on('uncaughtException', (err) => {
     console.error('❌ Uncaught Exception:', err);
 });
-
 process.on('unhandledRejection', (reason, promise) => {
     console.error('❌ Unhandled Rejection at:', promise, 'reason:', reason);
 });
 
-// Middleware
+// =======================
+// Middlewares
+// =======================
 app.use(cors());
 app.use(bodyParser.json());
 
-// ===== INITIALISATION DE LA BASE DE DONNÉES =====
+// =======================
+// TEST & INITIALISATION DB
+// =======================
+async function testDatabaseConnection() {
+    try {
+        const result = await pool.query('SELECT NOW()');
+        console.log('✓ Connexion à PostgreSQL réussie:', result.rows[0].now);
+    } catch (error) {
+        console.error('❌ Impossible de se connecter à PostgreSQL:', error.message);
+    }
+}
+
 async function initializeDatabase() {
     try {
-        // Ajouter la colonne bio si elle n'existe pas
-        await pool.query(`
-            ALTER TABLE users ADD COLUMN IF NOT EXISTS bio VARCHAR(160);
-        `);
-        console.log('✓ Migration BD effectuée (colonne bio)');
-        
-        // Ajouter la colonne avatarurl si elle n'existe pas
-        await pool.query(`
-            ALTER TABLE users ADD COLUMN IF NOT EXISTS avatarurl VARCHAR(255);
-        `);
-        console.log('✓ Migration BD effectuée (colonne avatarurl)');
+        console.log('🔹 Vérification/migration des tables et colonnes...');
 
-        // Créer la table des messages si elle n'existe pas
+        // Créer la table users si elle n'existe pas
+        const userTableExists = await pool.query(`
+            CREATE TABLE IF NOT EXISTS users (
+                id SERIAL PRIMARY KEY,
+                username VARCHAR(50) UNIQUE NOT NULL,
+                email VARCHAR(100) UNIQUE NOT NULL,
+                password_hash VARCHAR(255) NOT NULL,
+                first_name VARCHAR(50),
+                last_name VARCHAR(50),
+                bio VARCHAR(160),
+                avatarurl VARCHAR(255),
+                created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+            );
+        `);
+        console.log('✓ Table users OK');
+
+        // Créer les index pour la recherche (un par un pour éviter les erreurs)
+        try {
+            await pool.query(`CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);`);
+            await pool.query(`CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);`);
+            // Ajouter les colonnes manquantes si elles n'existent pas
+            await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS first_name VARCHAR(50);`);
+            await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS last_name VARCHAR(50);`);
+            await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash VARCHAR(255);`);
+            await pool.query(`CREATE INDEX IF NOT EXISTS idx_users_first_name ON users(first_name);`);
+            await pool.query(`CREATE INDEX IF NOT EXISTS idx_users_last_name ON users(last_name);`);
+            console.log('✓ Index créés');
+        } catch (indexErr) {
+            console.log('⚠️ Index déjà existants ou erreur mineure:', indexErr.message);
+        }
+
+        // Table messages
         await pool.query(`
             CREATE TABLE IF NOT EXISTS messages (
                 id SERIAL PRIMARY KEY,
@@ -56,12 +90,10 @@ async function initializeDatabase() {
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 is_read BOOLEAN DEFAULT false
             );
-            CREATE INDEX IF NOT EXISTS idx_messages_conversation 
-            ON messages(sender_id, recipient_id, created_at DESC);
         `);
-        console.log('✓ Table messages créée/vérifiée');
+        console.log('✓ Table messages OK');
 
-        // Créer la table pour les conversations archivées
+        // Table conversations archivées
         await pool.query(`
             CREATE TABLE IF NOT EXISTS archived_conversations (
                 user_id INT NOT NULL,
@@ -72,9 +104,9 @@ async function initializeDatabase() {
                 FOREIGN KEY (archived_with_user_id) REFERENCES users(id) ON DELETE CASCADE
             );
         `);
-        console.log('✓ Table archived_conversations créée/vérifiée');
+        console.log('✓ Table archived_conversations OK');
 
-        // Créer la table friendships (amitié)
+        // Table friendships
         await pool.query(`
             CREATE TABLE IF NOT EXISTS friendships (
                 id SERIAL PRIMARY KEY,
@@ -84,12 +116,10 @@ async function initializeDatabase() {
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 UNIQUE(user_id_1, user_id_2)
             );
-            CREATE INDEX IF NOT EXISTS idx_friendships_users 
-            ON friendships(user_id_1, user_id_2);
         `);
-        console.log('✓ Table friendships créée/vérifiée');
+        console.log('✓ Table friendships OK');
 
-        // Créer la table groups
+        // Table groups
         await pool.query(`
             CREATE TABLE IF NOT EXISTS groups (
                 id SERIAL PRIMARY KEY,
@@ -99,9 +129,9 @@ async function initializeDatabase() {
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
         `);
-        console.log('✓ Table groups créée/vérifiée');
+        console.log('✓ Table groups OK');
 
-        // Créer la table group_members
+        // Table group_members
         await pool.query(`
             CREATE TABLE IF NOT EXISTS group_members (
                 id SERIAL PRIMARY KEY,
@@ -111,55 +141,53 @@ async function initializeDatabase() {
                 UNIQUE(group_id, user_id)
             );
         `);
-        console.log('✓ Table group_members créée/vérifiée');
+        console.log('✓ Table group_members OK');
+
+        console.log('✓ Migration BD terminée ✅');
 
     } catch (error) {
         console.error('⚠️ Erreur lors de la migration:', error.message);
-        console.error('Code erreur:', error.code);
-        // Ne pas bloquer le serveur si la migration échoue
+        console.error('Stack:', error.stack);
+        // Ne pas arrêter le serveur, juste log l'erreur
     }
 }
 
-// Tester la connexion à la BD
-async function testDatabaseConnection() {
-    try {
-        const result = await pool.query('SELECT NOW()');
-        console.log('✓ Connexion à PostgreSQL réussie');
-    } catch (error) {
-        console.error('❌ Impossible de se connecter à PostgreSQL:', error.message);
-        console.error('Vérifiez votre configuration dans config/db.js');
-    }
-}
-
-// Routes API (AVANT de lancer le serveur)
+// =======================
+// Routes API
+// =======================
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/posts', postRoutes);
 app.use('/api/messages', messageRoutes);
 app.use('/api/ami', friendsRoutes);
 app.use('/api/content', contentRoutes);
+app.use('/uploads', express.static('uploads'));
 
-// Servir le frontend (HTML/CSS/JS)
+
+// Servir le frontend
 app.use(express.static(path.join(__dirname, '../')));
 
-// Error handler middleware
+// Middleware erreur
 app.use((err, req, res, next) => {
-    console.error('❌ Error:', err.message);
+    console.error('❌ Middleware error:', err.message);
     res.status(500).json({ error: 'Erreur serveur', message: err.message });
 });
 
-// Exécuter les migrations et tests au démarrage
+// =======================
+// LANCEMENT SERVEUR
+// =======================
 async function startServer() {
+    console.log('➡️ Démarrage du serveur...');
+
     await testDatabaseConnection();
     await initializeDatabase();
-    
-    // Lancer le serveur APRÈS les migrations
+
     app.listen(port, () => {
-        console.log(`Serveur backend démarré sur http://localhost:${port}`);
+        console.log(`✓ Serveur backend démarré sur http://localhost:${port}`);
     });
 }
 
+// Start
 startServer().catch(err => {
-    console.error('Erreur démarrage:', err);
-    process.exit(1);
+    console.error('❌ Erreur démarrage serveur:', err);
 });

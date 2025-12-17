@@ -69,3 +69,54 @@ exports.updateProfile = async (req, res) => {
         res.status(500).json({ message: "Erreur serveur lors de la mise à jour." });
     }
 };
+
+// 3. Rechercher des utilisateurs (route GET /api/users/search?q=query)
+exports.searchUsers = async (req, res) => {
+    const { q } = req.query;
+
+    if (!q || q.trim().length < 2) {
+        return res.status(400).json({ message: "La requête de recherche doit contenir au moins 2 caractères." });
+    }
+
+    try {
+        const query = q.trim();
+        const result = await pool.query(
+            `SELECT id, username, first_name, last_name, bio, avatarurl 
+             FROM users 
+             WHERE username ILIKE $1 
+                OR first_name ILIKE $1 
+                OR last_name ILIKE $1 
+                OR (first_name || ' ' || last_name) ILIKE $1
+             LIMIT 10`,
+            [`%${query}%`]
+        );
+
+        res.status(200).json({ users: result.rows });
+
+    } catch (error) {
+        console.error('Erreur lors de la recherche d\'utilisateurs:', error);
+        res.status(500).json({ message: "Erreur serveur lors de la recherche." });
+    }
+};
+
+// 4. Récupérer un utilisateur par ID (route GET /api/users/:id)
+exports.getUserById = async (req, res) => {
+    const { id } = req.params;
+
+    try {
+        const result = await pool.query(
+            'SELECT id, username, first_name, last_name, bio, avatarurl FROM users WHERE id = $1',
+            [id]
+        );
+
+        if (result.rows.length === 0) {
+            return res.status(404).json({ message: "Utilisateur non trouvé." });
+        }
+
+        res.status(200).json(result.rows[0]);
+
+    } catch (error) {
+        console.error('Erreur lors de la récupération de l\'utilisateur:', error);
+        res.status(500).json({ message: "Erreur serveur." });
+    }
+};
