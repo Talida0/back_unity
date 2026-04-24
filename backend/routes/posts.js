@@ -23,9 +23,24 @@ const upload = multer({ storage });
 // === Routes ===
 
 // Récupérer le fil d'actualité
-router.get('/timeline', postController.getTimeline);
+router.get('/timeline', protect, postController.getTimeline);
 
 // Créer un post (texte + image)
 router.post('/', protect, upload.single('image'), postController.createPost);
+
+// Liker un post
+router.post('/:id/like', protect, postController.likePost);
+
+// Commenter un post
+router.post('/:id/comments', protect, postController.addComment);
+
+// Récupérer les commentaires
+router.get('/:id/comments', protect, postController.getComments);
+
+// Modifier un post
+router.put('/:id', protect, postController.updatePost);
+
+// Supprimer un post
+router.delete('/:id', protect, postController.deletePost);
 
 module.exports = router;

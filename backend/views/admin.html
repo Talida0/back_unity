@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Administration - ESME Social</title>
+    <style>
+        :root {
+            --primary: #1e3c72;
+            --secondary: #2a5298;
+            --success: #10b981;
+            --danger: #ef4444;
+            --bg: #f3f4f6;
+            --surface: #ffffff;
+            --text: #1f2937;
+        }
+        body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); margin: 0; color: var(--text); }
+        .header { background: linear-gradient(135deg, var(--primary), var(--secondary)); color: white; padding: 1.5rem 2rem; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); }
+        .header h1 { margin: 0; font-size: 1.5rem; }
+        .container { max-width: 1200px; margin: 2rem auto; padding: 0 1rem; }
+        .card { background: var(--surface); border-radius: 12px; padding: 1.5rem; margin-bottom: 1rem; box-shadow: 0 1px 3px rgba(0,0,0,0.1); display: flex; justify-content: space-between; align-items: center; }
+        .card-info { flex: 1; }
+        .card-info h3 { margin: 0 0 0.5rem 0; font-size: 1.25rem; color: var(--primary); }
+        .card-info p { margin: 0.25rem 0; color: #4b5563; font-size: 0.95rem; }
+        .badge { background: #e5e7eb; padding: 0.25rem 0.75rem; border-radius: 999px; font-size: 0.85rem; font-weight: 600; }
+        .badge.role-prof { background: #dbeafe; color: #1e40af; }
+        .actions { display: flex; gap: 0.5rem; }
+        button { cursor: pointer; border: none; padding: 0.5rem 1rem; border-radius: 6px; font-weight: 600; transition: opacity 0.2s; color: white; }
+        button:hover { opacity: 0.9; }
+        .btn-approve { background: var(--success); }
+        .btn-reject { background: var(--danger); }
+        .btn-logout { background: rgba(255,255,255,0.2); border: 1px solid white; }
+        
+        #login-screen { max-width: 400px; margin: 5rem auto; background: white; padding: 2rem; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        input { width: 100%; padding: 0.75rem; margin: 0.5rem 0 1rem 0; border: 1px solid #d1d5db; border-radius: 6px; box-sizing: border-box; }
+        .btn-submit { background: var(--primary); width: 100%; padding: 0.75rem; font-size: 1rem; }
+        
+        .hidden { display: none !important; }
+        .empty-state { text-align: center; padding: 3rem; color: #6b7280; font-style: italic; }
+    </style>
+</head>
+<body>
+
+    <!-- Ecran de connexion Admin -->
+    <div id="login-screen">
+        <h2 style="text-align:center; color:var(--primary); margin-top:0;">Espace Administrateur</h2>
+        <p style="text-align:center; color:#6b7280; font-size:0.9rem; margin-bottom:1.5rem;">Connectez-vous avec un compte possédant les droits d'administration.</p>
+        <form id="login-form">
+            <input type="email" id="email" placeholder="Adresse Email" required>
+            <input type="password" id="password" placeholder="Mot de passe" required>
+            <div id="login-error" style="color:var(--danger); font-size:0.9rem; margin-bottom:1rem; text-align:center;" class="hidden"></div>
+            <button type="submit" class="btn-submit">Se Connecter</button>
+        </form>
+    </div>
+
+    <!-- Tableau de bord -->
+    <div id="dashboard-screen" class="hidden">
+        <div class="header">
+            <h1>🛡️ Panneau d'Administration</h1>
+            <button class="btn-logout" onclick="logout()">Déconnexion</button>
+        </div>
+        <div class="container">
+            <h2 style="color: #374151;">🔑 Demandes de réinitialisation de mot de passe</h2>
+            <div id="notifications-list" style="margin-bottom: 2rem;">
+                <div class="empty-state">Chargement...</div>
+            </div>
+
+            <h2 style="color: #374151;">Dossiers en attente d'approbation</h2>
+            <div id="pending-list">
+                <div class="empty-state">Chargement...</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = '/api';
+        let token = localStorage.getItem('admin_token');
+
+        // Initialisation
+        if (token) {
+            showDashboard();
+        }
+
+        document.getElementById('login-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const email = document.getElementById('email').value;
+            const password = document.getElementById('password').value;
+            
+            try {
+                const res = await fetch(`${API_BASE}/auth/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email, password })
+                });
+                const data = await res.json();
+                
+                if (res.ok) {
+                    if (data.user.role !== 'admin' && data.user.role !== 'personnel') {
+                        showError("Vous n'êtes pas administrateur !");
+                        return;
+                    }
+                    token = data.token;
+                    localStorage.setItem('admin_token', token);
+                    showDashboard();
+                } else {
+                    showError(data.error || "Erreur de connexion");
+                }
+            } catch (err) {
+                showError("Le serveur est injoignable");
+            }
+        });
+
+        function showError(msg) {
+            const errDiv = document.getElementById('login-error');
+            errDiv.textContent = msg;
+            errDiv.classList.remove('hidden');
+        }
+
+        function showDashboard() {
+            document.getElementById('login-screen').classList.add('hidden');
+            document.getElementById('dashboard-screen').classList.remove('hidden');
+            fetchPendingUsers();
+            fetchNotifications();
+        }
+
+        function logout() {
+            localStorage.removeItem('admin_token');
+            token = null;
+            document.getElementById('dashboard-screen').classList.add('hidden');
+            document.getElementById('login-screen').classList.remove('hidden');
+        }
+
+        async function fetchNotifications() {
+            try {
+                const res = await fetch(`${API_BASE}/notifications`, {
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+                if (res.ok) {
+                    const notifications = await res.json();
+                    renderNotifications(notifications.filter(n => n.type === 'admin_alert'));
+                }
+            } catch (err) {
+                console.error("Erreur", err);
+            }
+        }
+
+        function renderNotifications(notifications) {
+            const list = document.getElementById('notifications-list');
+            list.innerHTML = '';
+            
+            if (notifications.length === 0) {
+                list.innerHTML = '<div class="empty-state">✅ Aucune demande de mot de passe oublié.</div>';
+                return;
+            }
+
+            notifications.forEach(notif => {
+                const div = document.createElement('div');
+                div.className = 'card';
+                div.style.borderLeft = '4px solid #f59e0b';
+                div.innerHTML = `
+                    <div class="card-info">
+                        <h3>${notif.preview || 'Mot de passe oublié'}</h3>
+                        <p style="white-space: pre-line;">${notif.message}</p>
+                        <p style="color:#9ca3af; font-size:0.8rem; margin-top:0.5rem;">Reçu le ${new Date(notif.created_at).toLocaleString()}</p>
+                    </div>
+                `;
+                list.appendChild(div);
+            });
+        }
+
+        async function fetchPendingUsers() {
+            try {
+                const res = await fetch(`${API_BASE}/admin/pending`, {
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+                
+                if (res.status === 401 || res.status === 403) {
+                    logout();
+                    return;
+                }
+                
+                const users = await res.json();
+                renderUsers(users);
+            } catch (err) {
+                console.error("Erreur", err);
+            }
+        }
+
+        function renderUsers(users) {
+            const list = document.getElementById('pending-list');
+            list.innerHTML = '';
+            
+            if (users.length === 0) {
+                list.innerHTML = '<div class="empty-state">✅ Aucun compte en attente de validation.</div>';
+                return;
+            }
+
+            users.forEach(user => {
+                const isProf = user.role === 'professeur' || user.role === 'prof';
+                const div = document.createElement('div');
+                div.className = 'card';
+                div.innerHTML = `
+                    <div class="card-info">
+                        <h3>${user.first_name || ''} ${user.last_name || ''} <span class="badge ${isProf ? 'role-prof' : ''}">${user.role.toUpperCase()}</span></h3>
+                        <p><strong>Username :</strong> @${user.username}</p>
+                        <p><strong>Email :</strong> ${user.email}</p>
+                        ${user.classe ? `<p><strong>Classe :</strong> ${user.classe}</p>` : ''}
+                        <p style="color:#9ca3af; font-size:0.8rem; margin-top:0.5rem;">Inscrit le ${new Date(user.created_at).toLocaleString()}</p>
+                    </div>
+                    <div class="actions">
+                        <button class="btn-approve" onclick="approve(${user.id})">✔️ Approuver</button>
+                        <button class="btn-reject" onclick="reject(${user.id})">❌ Refuser</button>
+                    </div>
+                `;
+                list.appendChild(div);
+            });
+        }
+
+        async function approve(id) {
+            if(!confirm("Êtes-vous sûr de vouloir autoriser cet utilisateur à rejoindre l'application ?")) return;
+            const res = await fetch(`${API_BASE}/admin/approve/${id}`, {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            if (res.ok) fetchPendingUsers();
+            else alert("Erreur lors de l'approbation");
+        }
+
+        async function reject(id) {
+            if(!confirm("Êtes-vous sûr de vouloir REFUSER et RETIRER ce compte définitivement ?")) return;
+            const res = await fetch(`${API_BASE}/admin/reject/${id}`, {
+                method: 'DELETE',
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            if (res.ok) fetchPendingUsers();
+            else alert("Erreur lors du rejet");
+        }
+    </script>
+</body>
+</html>

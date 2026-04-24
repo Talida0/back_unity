@@ -28,17 +28,134 @@ exports.listDocs = async (req, res) => {
 
 // Events
 exports.createEvent = async (req, res) => {
-  const { title, when, location, desc, organizer } = req.body;
-  if (!title || !when) return res.status(400).json({ error: 'title and when required' });
+  const { title, description, type, date, classe } = req.body;
+  const teacherId = req.user.id;
+
+  if (!title || !date) return res.status(400).json({ error: 'title and date required' });
+
   try {
     const result = await pool.query(
-      'INSERT INTO events (title, when_at, location, description, organizer, created_at) VALUES ($1,$2,$3,$4,$5,NOW()) RETURNING *',
-      [title, when, location || null, desc || null, organizer || null]
+      'INSERT INTO events (title, description, type, date, classe, teacher_id, created_at) VALUES ($1,$2,$3,$4,$5,$6,NOW()) RETURNING *',
+      [title, description || null, type || null, date, classe || null, teacherId]
     );
-    res.status(201).json({ event: result.rows[0] });
+    const event = result.rows[0];
+
+    // ✅ NOTIFICATIONS : Prévenir tous les élèves de la classe
+    if (classe) {
+      try {
+        const students = await pool.query('SELECT id FROM users WHERE classe = $1', [classe]);
+        for (const student of students.rows) {
+          await pool.query(
+            `INSERT INTO notifications (user_id, from_user_id, type, message, event_id)
+             VALUES ($1, $2, $3, $4, $5)`,
+            [student.id, teacherId, 'event_created', `Nouvel évènement ${type} : ${title}`, event.id]
+          );
+        }
+      } catch (notifErr) {
+        console.error('FAILED TO SEND EVENT NOTIFICATIONS', notifErr);
+      }
+    }
+
+    res.status(201).json(event);
   } catch (err) {
     console.error('CREATE EVENT ERROR', err);
     res.status(500).json({ error: 'Erreur serveur', details: err.message });
+  }
+};
+
+exports.getEventsByClasse = async (req, res) => {
+  const { classe } = req.params;
+  console.log(`🔍 Recherche évènements pour la classe : [${classe}]`);
+  try {
+    const result = await pool.query(
+      `SELECT e.*, CONCAT(u.first_name, ' ', u.last_name) as teacher_name 
+       FROM events e 
+       LEFT JOIN users u ON e.teacher_id = u.id 
+       WHERE e.classe = $1 
+       ORDER BY e.date ASC`,
+      [classe]
+    );
+    console.log(`✅ ${result.rows.length} évènement(s) trouvé(s)`);
+    res.json(result.rows);
+  } catch (err) {
+    console.error('GET EVENTS BY CLASSE ERROR', err);
+    res.status(500).json({ error: 'Erreur serveur' });
+  }
+};
+
+exports.getEventsByTeacher = async (req, res) => {
+  const teacherId = req.user.id;
+  try {
+    const result = await pool.query(
+      'SELECT * FROM events WHERE teacher_id = $1 ORDER BY date ASC',
+      [teacherId]
+    );
+    res.json(result.rows);
+  } catch (err) {
+    console.error('GET TEACHER EVENTS ERROR', err);
+    res.status(500).json({ error: 'Erreur serveur' });
+  }
+};
+
+exports.deleteEvent = async (req, res) => {
+  const { id } = req.params;
+  const teacherId = req.user.id;
+  try {
+    // Vérifier que l'évènement appartient au prof (sauf si admin)
+    const check = await pool.query('SELECT teacher_id FROM events WHERE id = $1', [id]);
+    if (check.rows.length === 0) return res.status(404).json({ error: 'Évènement non trouvé' });
+    
+    if (check.rows[0].teacher_id !== teacherId && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Non autorisé à supprimer cet évènement' });
+    }
+
+    await pool.query('DELETE FROM events WHERE id = $1', [id]);
+    // Supprimer aussi les notifications liées si besoin (optionnel ici pour simplifier)
+    res.json({ message: 'Évènement supprimé avec succès' });
+  } catch (err) {
+    console.error('DELETE EVENT ERROR', err);
+    res.status(500).json({ error: 'Erreur serveur' });
+  }
+};
+
+exports.updateEvent = async (req, res) => {
+  const { id } = req.params;
+  const { title, description, type, date, classe } = req.body;
+  const teacherId = req.user.id;
+  try {
+    const check = await pool.query('SELECT teacher_id FROM events WHERE id = $1', [id]);
+    if (check.rows.length === 0) return res.status(404).json({ error: 'Évènement non trouvé' });
+    
+    if (check.rows[0].teacher_id !== teacherId && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Non autorisé à modifier cet évènement' });
+    }
+
+    await pool.query(
+      'UPDATE events SET title = $1, description = $2, type = $3, date = $4, classe = $5 WHERE id = $6',
+      [title, description, type, date, classe, id]
+    );
+    res.json({ message: 'Évènement mis à jour avec succès' });
+  } catch (err) {
+    console.error('UPDATE EVENT ERROR', err);
+    res.status(500).json({ error: 'Erreur serveur' });
+  }
+};
+
+exports.getEventById = async (req, res) => {
+  const { id } = req.params;
+  try {
+    const result = await pool.query(
+      `SELECT e.*, CONCAT(u.first_name, ' ', u.last_name) as teacher_name 
+       FROM events e 
+       LEFT JOIN users u ON e.teacher_id = u.id 
+       WHERE e.id = $1`, 
+      [id]
+    );
+    if (result.rows.length === 0) return res.status(404).json({ error: 'Évènement non trouvé' });
+    res.json(result.rows[0]);
+  } catch (err) {
+    console.error('GET EVENT BY ID ERROR', err);
+    res.status(500).json({ error: 'Erreur serveur' });
   }
 };
 
@@ -83,7 +200,7 @@ exports.createPoll = async (req, res) => {
   const { question, options } = req.body; // options: array of strings
   if (!question || !Array.isArray(options) || options.length < 2) return res.status(400).json({ error: 'question and at least 2 options required' });
   try {
-    const opts = options.map(o=>({ opt: o, votes: 0 }));
+    const opts = options.map(o => ({ opt: o, votes: 0 }));
     const result = await pool.query('INSERT INTO polls (question, options, total_votes, created_at) VALUES ($1,$2,$3,NOW()) RETURNING *', [question, JSON.stringify(opts), 0]);
     res.status(201).json({ poll: result.rows[0] });
   } catch (err) {

@@ -10,6 +10,11 @@ router.get('/docs', content.listDocs);
 // Events
 router.post('/events', protect, content.createEvent);
 router.get('/events', content.listEvents);
+router.get('/events/classe/:classe', protect, content.getEventsByClasse);
+router.get('/events/teacher/me', protect, content.getEventsByTeacher);
+router.get('/events/:id', protect, content.getEventById);
+router.put('/events/:id', protect, content.updateEvent);
+router.delete('/events/:id', protect, content.deleteEvent);
 
 // Announcements
 router.post('/announcements', protect, content.createAnnouncement);

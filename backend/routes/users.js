@@ -1,24 +1,15 @@
-// backend/routes/users.js
 const express = require('express');
 const router = express.Router();
-
-// 1. Contrôleur
 const userController = require('../controllers/userController'); 
-
-// 2. Middleware
-// Assurez-vous que le fichier '../middleware/auth' existe et exporte 'protect'
 const { protect } = require('../middleware/auth'); 
+const upload = require('../middleware/upload');
 
-// GET /api/users/me (Récupère le profil de l'utilisateur connecté)
 router.get('/me', protect, userController.getMe);
-
-// PUT /api/users/me (Mise à jour du profil)
 router.put('/me', protect, userController.updateProfile);
-
-// GET /api/users/search (Rechercher des utilisateurs)
-router.get('/search', userController.searchUsers);
-
-// GET /api/users/:id (Récupérer un utilisateur par ID)
-router.get('/:id', userController.getUserById);
+router.put('/me/avatar', protect, upload.single('avatar'), userController.uploadAvatar);
+router.get('/search', protect, userController.searchUsers);
+router.get('/:id', protect, userController.getUserById);
+router.get('/', protect, userController.getAllUsers); // Route pour enseignants
+router.delete('/me', protect, userController.deleteUser);
 
 module.exports = router;

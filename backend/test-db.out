@@ -1,0 +1,72 @@
+USERS: [
+  {
+    "id": 24,
+    "username": "fofle",
+    "email": "fofle@esme.fr",
+    "password": "$2b$10$WikazmYnW2e..uTSXN89nOsoYcFYQ2audA28wE/SYems9wywVTrji",
+    "created_at": "2026-04-14T21:57:29.306Z",
+    "bio": "hello",
+    "avatarurl": null,
+    "role": "eleve",
+    "classe": "M1",
+    "first_name": null,
+    "last_name": null,
+    "password_hash": null
+  },
+  {
+    "id": 23,
+    "username": "test",
+    "email": "test123@esme.fr",
+    "password": "$2b$10$YdOzfjRkYEnZp/m5dVCjsertGlcaGqjuhj0OdF1t5.751ljupBOfi",
+    "created_at": "2026-04-14T19:44:15.952Z",
+    "bio": "jj",
+    "avatarurl": null,
+    "role": "eleve",
+    "classe": "M2",
+    "first_name": null,
+    "last_name": null,
+    "password_hash": null
+  },
+  {
+    "id": 19,
+    "username": "fof8",
+    "email": "fofana@esme.fr",
+    "password": "$2b$10$DmtuTbCBuwPDwx/yx6c6Cu00lM5xxgpPYA5ZqPlgBnLk2PTRxSCLG",
+    "created_at": "2026-04-07T12:36:31.325Z",
+    "bio": null,
+    "avatarurl": null,
+    "role": "eleve",
+    "classe": "M2",
+    "first_name": null,
+    "last_name": null,
+    "password_hash": null
+  },
+  {
+    "id": 18,
+    "username": "fof",
+    "email": "ali@esme.fr",
+    "password": "$2b$10$.f46pRR9ch403ffZwcWTRetgMGxwVieFLZBFKJb7DxQBNvBzhcxaW",
+    "created_at": "2026-03-24T13:19:23.865Z",
+    "bio": null,
+    "avatarurl": null,
+    "role": "eleve",
+    "classe": "L1",
+    "first_name": null,
+    "last_name": null,
+    "password_hash": null
+  },
+  {
+    "id": 17,
+    "username": "rana",
+    "email": "rana@esme.fr",
+    "password": "$2b$10$q/YGYTlxU9tQgYpPos7OWe8XU7lMfi/Cz7rH4vTkh1OIefdIVN6iK",
+    "created_at": "2026-03-19T09:15:47.511Z",
+    "bio": null,
+    "avatarurl": null,
+    "role": "eleve",
+    "classe": "L1",
+    "first_name": null,
+    "last_name": null,
+    "password_hash": null
+  }
+]

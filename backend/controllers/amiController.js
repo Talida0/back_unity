@@ -2,11 +2,10 @@
 const { pool } = require('../config/db');
 
 module.exports = {
-    // Récupérer tous les utilisateurs
     getAllUsers: async (req, res) => {
         try {
             const result = await pool.query(
-                'SELECT id, username, email, first_name, last_name, bio FROM users WHERE id != $1 ORDER BY first_name',
+                'SELECT id, username, email, first_name, last_name, bio, avatarurl, classe FROM users WHERE id != $1 ORDER BY first_name',
                 [req.user.id]
             );
             res.json(result.rows);
@@ -16,7 +15,6 @@ module.exports = {
         }
     },
 
-    // Obtenir mes amis
     getMyFriends: async (req, res) => {
         try {
             const result = await pool.query(
@@ -30,7 +28,6 @@ module.exports = {
                  ORDER BY u.first_name`,
                 [req.user.id]
             );
-            console.log(`✓ Amis chargés: ${result.rows.length}`);
             res.json(result.rows);
         } catch (error) {
             console.error('❌ Erreur amis:', error);
@@ -38,7 +35,27 @@ module.exports = {
         }
     },
 
-    // Obtenir les demandes d'amitié reçues
+    getFriendsByUserId: async (req, res) => {
+        try {
+            const { id } = req.params;
+            const result = await pool.query(
+                `SELECT DISTINCT u.id, u.username, u.email, u.first_name, u.last_name, u.bio
+                 FROM users u
+                 JOIN friendships f ON (
+                    (f.user_id_1 = $1 AND f.user_id_2 = u.id) OR
+                    (f.user_id_2 = $1 AND f.user_id_1 = u.id)
+                 )
+                 WHERE f.status = 'accepted'
+                 ORDER BY u.first_name`,
+                [id]
+            );
+            res.json(result.rows);
+        } catch (error) {
+            console.error('❌ Erreur amis by ID:', error);
+            res.status(500).json({ error: 'Erreur serveur' });
+        }
+    },
+
     getFriendRequests: async (req, res) => {
         try {
             const result = await pool.query(
@@ -49,7 +66,6 @@ module.exports = {
                  ORDER BY u.first_name`,
                 [req.user.id]
             );
-            console.log(`✓ Demandes chargées: ${result.rows.length}`);
             res.json(result.rows);
         } catch (error) {
             console.error('❌ Erreur demandes:', error);
@@ -57,42 +73,61 @@ module.exports = {
         }
     },
 
-    // Envoyer une demande d'amitié
+    getSentRequests: async (req, res) => {
+        try {
+            const result = await pool.query(
+                `SELECT u.id, u.username, u.email, u.first_name, u.last_name, u.bio
+                 FROM users u
+                 JOIN friendships f ON f.user_id_2 = u.id
+                 WHERE f.user_id_1 = $1 AND f.status = 'pending'
+                 ORDER BY u.first_name`,
+                [req.user.id]
+            );
+            res.json(result.rows);
+        } catch (error) {
+            console.error('❌ Erreur demandes envoyées:', error);
+            res.status(500).json({ error: 'Erreur serveur' });
+        }
+    },
+
     addFriend: async (req, res) => {
         try {
-            const { toId } = req.body;
+            const { friendId, toId } = req.body;
+            const targetId = toId || friendId;
             const fromId = req.user.id;
 
-            console.log(`Demande d'amitié: ${fromId} -> ${toId}`);
-
-            if (!toId) {
-                return res.status(400).json({ error: 'toId requis' });
+            if (!targetId) {
+                return res.status(400).json({ error: 'friendId requis' });
             }
 
-            // Vérifier que l'utilisateur existe
-            const userExists = await pool.query('SELECT id FROM users WHERE id = $1', [toId]);
+            const userExists = await pool.query('SELECT id FROM users WHERE id = $1', [targetId]);
             if (userExists.rows.length === 0) {
                 return res.status(404).json({ error: 'Utilisateur introuvable' });
             }
 
-            // Vérifier s'il n'y a pas déjà une relation
             const existing = await pool.query(
                 `SELECT id FROM friendships 
                  WHERE (user_id_1 = $1 AND user_id_2 = $2) OR (user_id_1 = $2 AND user_id_2 = $1)`,
-                [fromId, toId]
+                [fromId, targetId]
             );
 
             if (existing.rows.length > 0) {
                 return res.status(400).json({ error: 'Relation déjà existante' });
             }
 
-            // Créer la demande
             await pool.query(
                 'INSERT INTO friendships (user_id_1, user_id_2, status) VALUES ($1, $2, $3)',
-                [fromId, toId, 'pending']
+                [fromId, targetId, 'pending']
             );
 
-            console.log(`✓ Demande d'amitié envoyée`);
+            // ✅ NOTIFICATION : demande d'ami reçue
+            await pool.query(
+                `INSERT INTO notifications (user_id, from_user_id, type, message)
+                 VALUES ($1, $2, $3, $4)`,
+                [targetId, fromId, 'friend_request', "Vous avez reçu une demande d'ami"]
+            );
+
+            console.log(`✓ Notification envoyée à userId ${targetId}`);
             res.json({ success: true, message: 'Demande envoyée' });
         } catch (error) {
             console.error('❌ Erreur ajout ami:', error);
@@ -100,32 +135,36 @@ module.exports = {
         }
     },
 
-    // Accepter une demande d'amitié
     acceptRequest: async (req, res) => {
         try {
-            const { fromId } = req.body;
+            const { friendId, requesterId, fromId } = req.body;
+            const senderId = requesterId || fromId || friendId;
             const toId = req.user.id;
 
-            console.log(`Accepter demande: ${fromId} -> ${toId}`);
-
-            if (!fromId) {
-                return res.status(400).json({ error: 'fromId requis' });
+            if (!senderId) {
+                return res.status(400).json({ error: 'requesterId requis' });
             }
 
-            // Mettre à jour le statut à 'accepted'
             const result = await pool.query(
                 `UPDATE friendships 
                  SET status = 'accepted' 
                  WHERE user_id_1 = $1 AND user_id_2 = $2 AND status = 'pending'
                  RETURNING *`,
-                [fromId, toId]
+                [senderId, toId]
             );
 
             if (result.rows.length === 0) {
                 return res.status(404).json({ error: 'Demande introuvable' });
             }
 
-            console.log(`✓ Ami accepté: ${fromId} <-> ${toId}`);
+            // ✅ NOTIFICATION : demande d'ami acceptée
+            await pool.query(
+                `INSERT INTO notifications (user_id, from_user_id, type, message)
+                 VALUES ($1, $2, $3, $4)`,
+                [senderId, toId, 'friend_accepted', "A accepté votre demande d'ami"]
+            );
+
+            console.log(`✓ Notification envoyée à userId ${senderId}`);
             res.json({ success: true, message: 'Ami ajouté' });
         } catch (error) {
             console.error('❌ Erreur acceptation:', error);
@@ -133,29 +172,37 @@ module.exports = {
         }
     },
 
-    // Rejeter une demande d'amitié
     rejectRequest: async (req, res) => {
         try {
-            const { fromId } = req.body;
+            const { friendId, requesterId, fromId } = req.body;
+            const senderId = requesterId || fromId || friendId;
             const toId = req.user.id;
 
-            if (!fromId) {
-                return res.status(400).json({ error: 'fromId requis' });
+            console.log(`[rejectRequest] Attempting to reject request from ${senderId} to ${toId}`);
+
+            if (!senderId) {
+                return res.status(400).json({ error: 'requesterId requis' });
             }
 
-            // Supprimer la demande
             const result = await pool.query(
                 `DELETE FROM friendships 
                  WHERE user_id_1 = $1 AND user_id_2 = $2 AND status = 'pending'
                  RETURNING *`,
-                [fromId, toId]
+                [senderId, toId]
             );
 
             if (result.rows.length === 0) {
                 return res.status(404).json({ error: 'Demande introuvable' });
             }
 
-            console.log(`✓ Demande rejetée`);
+            // ✅ NOTIFICATION : demande d'ami refusée
+            await pool.query(
+                `INSERT INTO notifications (user_id, from_user_id, type, message)
+                 VALUES ($1, $2, $3, $4)`,
+                [senderId, toId, 'friend_rejected', "A refusé votre demande d'ami"]
+            );
+
+            console.log(`✓ Notification envoyée à userId ${senderId}`);
             res.json({ success: true, message: 'Demande rejetée' });
         } catch (error) {
             console.error('❌ Erreur rejet:', error);
@@ -163,7 +210,6 @@ module.exports = {
         }
     },
 
-    // Retirer un ami
     removeFriend: async (req, res) => {
         try {
             const { friendId } = req.body;
@@ -173,7 +219,6 @@ module.exports = {
                 return res.status(400).json({ error: 'friendId requis' });
             }
 
-            // Supprimer la relation (dans les deux sens)
             const result = await pool.query(
                 `DELETE FROM friendships 
                  WHERE (user_id_1 = $1 AND user_id_2 = $2) OR (user_id_1 = $2 AND user_id_2 = $1)
@@ -186,7 +231,6 @@ module.exports = {
                 return res.status(404).json({ error: 'Ami introuvable' });
             }
 
-            console.log(`✓ Ami supprimé`);
             res.json({ success: true, message: 'Ami supprimé' });
         } catch (error) {
             console.error('❌ Erreur suppression ami:', error);
@@ -194,7 +238,6 @@ module.exports = {
         }
     },
 
-    // Récupérer mes groupes
     getMyGroups: async (req, res) => {
         try {
             const result = await pool.query(
@@ -215,7 +258,6 @@ module.exports = {
         }
     },
 
-    // Créer un groupe
     createGroup: async (req, res) => {
         try {
             const { name, description, memberIds } = req.body;
@@ -225,7 +267,6 @@ module.exports = {
                 return res.status(400).json({ error: 'Nom requis' });
             }
 
-            // Créer le groupe
             const groupResult = await pool.query(
                 'INSERT INTO groups (name, description, creator_id, created_at) VALUES ($1, $2, $3, NOW()) RETURNING id',
                 [name, description || '', creatorId]
@@ -233,26 +274,124 @@ module.exports = {
 
             const groupId = groupResult.rows[0].id;
 
-            // Ajouter le créateur
             await pool.query(
                 'INSERT INTO group_members (group_id, user_id, joined_at) VALUES ($1, $2, NOW())',
                 [groupId, creatorId]
             );
 
-            // Ajouter les autres membres si fournis
             if (memberIds && memberIds.length > 0) {
                 for (const memberId of memberIds) {
                     await pool.query(
                         'INSERT INTO group_members (group_id, user_id, joined_at) VALUES ($1, $2, NOW())',
                         [groupId, memberId]
                     );
+
+                    // ✅ NOTIFICATION : ajouté à un groupe
+                    await pool.query(
+                        `INSERT INTO notifications (user_id, from_user_id, type, message)
+                         VALUES ($1, $2, $3, $4)`,
+                        [memberId, creatorId, 'group_added', "Vous avez été ajouté à un groupe"]
+                    );
                 }
             }
 
-            console.log(`✓ Groupe créé: ${name}`);
             res.json({ success: true, groupId, message: 'Groupe créé' });
         } catch (error) {
             console.error('❌ Erreur groupe:', error);
+            res.status(500).json({ error: 'Erreur serveur' });
+        }
+    },
+
+    getGroupDetails: async (req, res) => {
+        try {
+            const { id } = req.params;
+            const groupResult = await pool.query(
+                'SELECT id, name, description, creator_id FROM groups WHERE id = $1',
+                [id]
+            );
+
+            if (groupResult.rows.length === 0) {
+                return res.status(404).json({ error: 'Groupe introuvable' });
+            }
+
+            const membersResult = await pool.query(
+                `SELECT u.id, u.username, u.first_name, u.last_name, u.avatarurl, u.classe
+                 FROM users u
+                 JOIN group_members gm ON u.id = gm.user_id
+                 WHERE gm.group_id = $1`,
+                [id]
+            );
+
+            const group = groupResult.rows[0];
+            group.members = membersResult.rows;
+
+            res.json(group);
+        } catch (error) {
+            console.error('❌ Erreur détails groupe:', error);
+            res.status(500).json({ error: 'Erreur serveur' });
+        }
+    },
+
+    addMemberToGroup: async (req, res) => {
+        console.log('🔹 Tentative ajout membres au groupe:', req.params.id);
+        console.log('🔹 Body:', req.body);
+        try {
+            const { id } = req.params;
+            const { memberIds } = req.body;
+            const senderId = req.user.id;
+
+            if (!memberIds || !Array.isArray(memberIds)) {
+                return res.status(400).json({ error: 'memberIds requis' });
+            }
+
+            const groupId = parseInt(id, 10);
+            if (isNaN(groupId)) {
+                return res.status(400).json({ error: 'ID de groupe invalide' });
+            }
+
+            for (const memberId of memberIds) {
+                await pool.query(
+                    'INSERT INTO group_members (group_id, user_id, joined_at) VALUES ($1, $2, NOW()) ON CONFLICT (group_id, user_id) DO NOTHING',
+                    [groupId, memberId]
+                );
+
+                // ✅ NOTIFICATION
+                await pool.query(
+                    `INSERT INTO notifications (user_id, from_user_id, type, message)
+                     VALUES ($1, $2, $3, $4)`,
+                    [memberId, senderId, 'group_added', "Vous avez été ajouté à un groupe"]
+                );
+            }
+
+            res.json({ success: true, message: 'Membres ajoutés' });
+        } catch (error) {
+            console.error('❌ Erreur ajout membres:', error);
+            res.status(500).json({ error: 'Erreur serveur' });
+        }
+    },
+
+    getFriendshipStatus: async (req, res) => {
+        try {
+            const { friendId } = req.params;
+            const myId = req.user.id;
+
+            const result = await pool.query(
+                `SELECT status, user_id_1 as requester FROM friendships 
+                 WHERE (user_id_1 = $1 AND user_id_2 = $2) OR (user_id_1 = $2 AND user_id_2 = $1)`,
+                [myId, friendId]
+            );
+
+            if (result.rows.length === 0) {
+                return res.json({ status: 'none' });
+            }
+
+            const friendship = result.rows[0];
+            res.json({ 
+                status: friendship.status,
+                isRequester: friendship.requester == myId
+            });
+        } catch (error) {
+            console.error('❌ Erreur status:', error);
             res.status(500).json({ error: 'Erreur serveur' });
         }
     }
